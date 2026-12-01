@@ -171,6 +171,15 @@ def test_merge_drops_unsure_md_box_on_flower():
     assert [b.label for b in merge_boxes(md, flower)][0] == "animal"
 
 
+def test_merge_drops_md_box_on_aircraft():
+    plane = [Box(.40, .30, .10, .06, .78, "aircraft", None, "owl")]
+    md = [Box(.40, .30, .10, .06, .93, "animal", None, "md")]        # plane in the sky, confident MegaDetector
+    assert merge_boxes(md, [], discard=plane) == []
+    bird = [Box(.20, .20, .05, .05, .95, "animal", None, "md")]      # small bird in front of a large plane
+    assert merge_boxes(bird, [], discard=[Box(.1, .1, .6, .4, .8, "aircraft", None, "owl")]) == bird
+    assert merge_boxes(md, []) == md                                  # no aircraft box: unchanged
+
+
 def test_dedupe_merges_fragments_but_not_neighbours():
     head = Box(.69, .39, .12, .21, .88, "animal", None, "md")
     tail = Box(.70, .62, .11, .26, .43, "animal", "Animalia", "owl")       # same snake, unsure

@@ -141,6 +141,10 @@ class OpenVocabDetector:
         "a chicken": ("domestic", "Phasianidae"),
         "a wolf": ("animal", "Animalia"), "a fox": ("animal", "Animalia"), "a wild cat": ("animal", "Animalia"),
         "a deer": ("animal", "Animalia"), "a wild boar": ("animal", "Animalia"), "a pheasant": ("animal", "Animalia"),
+        # Aircraft: competitors only, never subjects. Against the sky, MegaDetector and "a bird" take planes for
+        # birds (BioCLIP then names a raven, a swift, a gannet); an "aircraft" box removes the MegaDetector
+        # box on the same object (merge_boxes).
+        "an airplane": ("aircraft", None), "a helicopter": ("aircraft", None),
     }
 
     def __init__(self, model_id: str = "google/owlv2-base-patch16-ensemble", device: str = "cpu",
@@ -239,9 +243,12 @@ def on_gpu_batch(batch: Callable, one: Callable, images: list) -> list:
         return [one(im) for im in images]
 
 
-def merge_boxes(primary: list[Box], secondary: list[Box], max_boxes: int = 5) -> list[Box]:
+def merge_boxes(primary: list[Box], secondary: list[Box], max_boxes: int = 5, discard: list[Box] = ()) -> list[Box]:
     """Merge two detectors: MegaDetector first, OWLv2 adds what overlaps nothing.
-    A box covering almost the whole image becomes "whole image" (the subject is the scene)."""
+    A box covering almost the whole image becomes "whole image" (the subject is the scene).
+    discard: objects that are not subjects (OWLv2 "aircraft"); a MegaDetector box on the same object is dropped,
+    whatever its score (planes in the sky come out at 0.85-0.96). Same extent required (IoU), so a bird
+    in front of a larger plane stays."""
     def overlaps(a: Box, b: Box) -> bool:
         return _iou(a, b) >= 0.3 or _contained(a, b) >= 0.6 or _contained(b, a) >= 0.6
 
@@ -249,6 +256,7 @@ def merge_boxes(primary: list[Box], secondary: list[Box], max_boxes: int = 5) ->
     # positive (flower taken for an animal). Real animals come out at >= 0.9.
     flora = [b for b in secondary if b.label in ("plant", "fungus") and b.area <= 0.8]
     kept = [b for b in primary if b.score >= MD_SURE or not any(overlaps(b, f) for f in flora)]
+    kept = [b for b in kept if not any(_iou(b, d) >= 0.5 for d in discard)]
     for b in secondary:
         if all(_iou(b, k) < 0.3 and _contained(b, k) < 0.6 and _contained(k, b) < 0.6 for k in kept):
             kept.append(b)
@@ -755,7 +763,8 @@ class Analyzer:
 
     def _detect(self, image, md, ov, lat, lon, original, fallback: bool, groups: frozenset[str] = ALL_GROUPS) -> dict:
         hints = [b for b in ov if b.label == "domestic"]          # "a dog", "a cat"…: hints only
-        boxes = merge_boxes(md, [b for b in ov if b.label in groups], self.max_boxes)
+        boxes = merge_boxes(md, [b for b in ov if b.label in groups], self.max_boxes,
+                            discard=[b for b in ov if b.label == "aircraft"])
         if not boxes and fallback:
             # Nothing detected (blurred subject, very large, or scene): whole image.
             boxes = [Box(0.0, 0.0, 1.0, 1.0, 0.0, "image", None, "image")]
